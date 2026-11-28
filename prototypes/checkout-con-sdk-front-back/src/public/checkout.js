@@ -28,6 +28,7 @@ function traceLine(...parts) {
 const MONITOR_LOGS_KEY = "kit-pagos-prototipo-b:monitor-logs";
 const MONITOR_STAGES_KEY = "kit-pagos-prototipo-b:monitor-stages";
 const MONITOR_FLOW_KEY = "kit-pagos-prototipo-b:monitor-flow";
+const MONITOR_ENV_KEY = "kit-pagos-prototipo-b:monitor-env";
 const MONITOR_OPEN_KEY = "kit-pagos-prototipo-b:monitor-open";
 const MONITOR_PAUSE_KEY = "kit-pagos-prototipo-b:monitor-pause";
 const MONITOR_MAX_LOGS = 40;
@@ -164,6 +165,7 @@ function createMonitor() {
   if (!flow || typeof flow !== "object" || !flow.connectors || !flow.cards) {
     flow = defaultFlowState();
   }
+  let envMode = readSessionJson(MONITOR_ENV_KEY, null);
   let isOpen = readSessionJson(MONITOR_OPEN_KEY, false) === true;
   let paused = readSessionJson(MONITOR_PAUSE_KEY, false) === true;
   let pendingContinue;
@@ -319,9 +321,21 @@ function createMonitor() {
     renderFlow();
   }
 
+  function renderEnvBadge() {
+    if (!envBadge) return;
+    const savedEndpoint = flow?.cards?.sent?.endpoint || "";
+    const effective =
+      envMode ||
+      (savedEndpoint.includes("/v1/sim/") || savedEndpoint.includes("localhost:3000") ? "simulator" : null);
+    if (!effective) return;
+    envBadge.textContent = effective === "simulator" ? "Simulador local" : "Sandbox real";
+  }
+
   function setEnvironmentBadge(mode) {
-    if (!envBadge || !mode) return;
-    envBadge.textContent = mode === "simulator" ? "Simulador local" : "Sandbox real";
+    if (!mode) return;
+    envMode = mode;
+    writeSessionJson(MONITOR_ENV_KEY, envMode);
+    renderEnvBadge();
   }
 
   function resetStages() {
@@ -530,6 +544,7 @@ function createMonitor() {
   clearBtn?.addEventListener("click", clear);
 
   renderOpenState();
+  renderEnvBadge();
   renderStages();
   renderFlow();
   renderLogs();
