@@ -27,15 +27,43 @@ function traceLine(...parts) {
 
 const MONITOR_LOGS_KEY = "kit-pagos-prototipo-b:monitor-logs";
 const MONITOR_STAGES_KEY = "kit-pagos-prototipo-b:monitor-stages";
+const MONITOR_FLOW_KEY = "kit-pagos-prototipo-b:monitor-flow";
 const MONITOR_OPEN_KEY = "kit-pagos-prototipo-b:monitor-open";
 const MONITOR_PAUSE_KEY = "kit-pagos-prototipo-b:monitor-pause";
 const MONITOR_MAX_LOGS = 40;
 const STAGE_DEFAULTS = {
-  front: "En espera",
-  browser: "Tokenización",
-  backend: "KitPagos",
-  sandbox: "HTTP externo",
-  response: "Normalizada",
+  front: { text: "En espera", meta: "Carrito y método" },
+  browser: { text: "Tokenización", meta: "KitPagosBrowser" },
+  backend: { text: "KitPagos", meta: "Dominio canónico" },
+  sandbox: { text: "HTTP externo", meta: "Respuesta nativa" },
+  response: { text: "Normalizada", meta: "Nativo ➔ Tienda" },
+};
+const CONNECTOR_DEFAULTS = {
+  "front-browser": { state: "idle", text: "Datos en navegador" },
+  "browser-backend": { state: "idle", text: "Solo token / método" },
+  "backend-sandbox": { state: "idle", text: "Envío HTTP firmado" },
+  "sandbox-response": { state: "idle", text: "Normalización SDK" },
+};
+const FLOW_CARDS_DEFAULT = {
+  sent: {
+    state: "idle",
+    security: "Esperando inicio de pago…",
+    operation: "createPayment() / getPaymentStatus()",
+    endpoint: "Sin petición saliente aún",
+  },
+  received: {
+    state: "idle",
+    http: "En espera de respuesta…",
+    native: "—",
+    raw: "—",
+  },
+  action: {
+    state: "idle",
+    translation: "Pendiente de normalizar",
+    outcomeStatus: "",
+    outcomeLabel: "En espera",
+    next: "Oprime «Pagar» para iniciar",
+  },
 };
 const TAG_BY_STAGE = {
   front: "FRONT",
@@ -68,6 +96,51 @@ function formatLogTime(iso) {
   return Number.isNaN(date.getTime()) ? "--:--:--" : date.toTimeString().slice(0, 8);
 }
 
+function statusPillTone(status) {
+  if (status === "APPROVED") return "ok";
+  if (status === "PENDING" || status === "REDIRECT_REQUIRED") return "warn";
+  if (status === "DECLINED" || status === "ERROR") return "error";
+  return "idle";
+}
+
+function appendHighlightedText(container, text) {
+  const tokens = /\b(APPROVED|PENDING|DECLINED|ERROR|REDIRECT_REQUIRED|TRANSACTION)\b/g;
+  let lastIndex = 0;
+  let match;
+  while ((match = tokens.exec(text)) !== null) {
+    if (match.index > lastIndex) {
+      container.appendChild(document.createTextNode(text.slice(lastIndex, match.index)));
+    }
+    const token = match[0];
+    if (token === "TRANSACTION") {
+      const pill = document.createElement("span");
+      pill.className = "sdk-status-pill sdk-status-pill--idle";
+      pill.textContent = token;
+      container.appendChild(pill);
+    } else {
+      const pill = document.createElement("span");
+      pill.className = `sdk-status-pill sdk-status-pill--${statusPillTone(token)}`;
+      pill.textContent = token;
+      container.appendChild(pill);
+    }
+    lastIndex = match.index + token.length;
+  }
+  if (lastIndex < text.length) {
+    container.appendChild(document.createTextNode(text.slice(lastIndex)));
+  }
+}
+
+function defaultFlowState() {
+  return {
+    connectors: structuredCloneFallback(CONNECTOR_DEFAULTS),
+    cards: structuredCloneFallback(FLOW_CARDS_DEFAULT),
+  };
+}
+
+function structuredCloneFallback(value) {
+  return JSON.parse(JSON.stringify(value));
+}
+
 function createMonitor() {
   const root = document.getElementById("sdk-monitor");
   const body = document.getElementById("sdk-monitor-body");
@@ -79,12 +152,18 @@ function createMonitor() {
   const continueText = document.getElementById("monitor-continue-text");
   const continueBtn = document.getElementById("monitor-continue-btn");
   const logList = document.getElementById("monitor-log");
+  const logCount = document.getElementById("monitor-log-count");
+  const envBadge = root ? root.querySelector(".sdk-monitor__env") : null;
   const emptyHint = document.getElementById("monitor-empty");
 
   let logs = readSessionJson(MONITOR_LOGS_KEY, []);
   if (!Array.isArray(logs)) logs = [];
   let stages = readSessionJson(MONITOR_STAGES_KEY, {});
   if (!stages || typeof stages !== "object") stages = {};
+  let flow = readSessionJson(MONITOR_FLOW_KEY, defaultFlowState());
+  if (!flow || typeof flow !== "object" || !flow.connectors || !flow.cards) {
+    flow = defaultFlowState();
+  }
   let isOpen = readSessionJson(MONITOR_OPEN_KEY, false) === true;
   let paused = readSessionJson(MONITOR_PAUSE_KEY, false) === true;
   let pendingContinue;
@@ -92,6 +171,7 @@ function createMonitor() {
   function renderOpenState() {
     if (!root || !body) return;
     root.dataset.collapsed = isOpen ? "false" : "true";
+    document.body.dataset.monitorOpen = isOpen ? "true" : "false";
     body.hidden = !isOpen;
     if (toggleBtn) toggleBtn.setAttribute("aria-expanded", String(isOpen));
     if (collapseBtn) {
@@ -104,23 +184,61 @@ function createMonitor() {
     if (!root) return;
     for (const stageEl of root.querySelectorAll(".sdk-stage")) {
       const id = stageEl.dataset.stage;
-      const saved = stages[id] || { state: "idle", text: STAGE_DEFAULTS[id] || "" };
-      stageEl.dataset.state = saved.state;
+      const defaults = STAGE_DEFAULTS[id] || { text: "", meta: "" };
+      const saved = stages[id] || { state: "idle", text: defaults.text, meta: defaults.meta };
+      stageEl.dataset.state = saved.state || "idle";
       const statusEl = stageEl.querySelector(".sdk-stage__status");
-      if (statusEl) statusEl.textContent = saved.text;
+      if (statusEl) statusEl.textContent = saved.text || defaults.text;
+      const metaEl = stageEl.querySelector(".sdk-stage__meta");
+      if (metaEl) metaEl.textContent = saved.meta ?? defaults.meta;
+    }
+  }
+
+  function renderFlow() {
+    if (!root) return;
+    for (const connEl of root.querySelectorAll(".sdk-connector")) {
+      const id = connEl.dataset.connector;
+      const saved = (flow.connectors && flow.connectors[id]) || CONNECTOR_DEFAULTS[id] || { state: "idle", text: "" };
+      connEl.dataset.state = saved.state || "idle";
+      const packetEl = connEl.querySelector("[data-packet]");
+      if (packetEl) packetEl.textContent = saved.text || "";
+    }
+    for (const cardName of ["sent", "received", "action"]) {
+      const cardEl = root.querySelector(`[data-flow-card="${cardName}"]`);
+      if (!cardEl) continue;
+      const data = { ...(FLOW_CARDS_DEFAULT[cardName] || {}), ...((flow.cards && flow.cards[cardName]) || {}) };
+      cardEl.dataset.state = data.state || "idle";
+      for (const fieldEl of cardEl.querySelectorAll("[data-flow-field]")) {
+        const key = fieldEl.dataset.flowField;
+        if (cardName === "action" && key === "outcome") {
+          const pill = document.createElement("span");
+          const tone = data.outcomeStatus ? statusPillTone(data.outcomeStatus) : data.state || "idle";
+          pill.className = `sdk-status-pill sdk-status-pill--${tone}`;
+          pill.textContent = data.outcomeStatus || data.outcomeLabel || "En espera";
+          fieldEl.replaceChildren(pill);
+        } else {
+          fieldEl.textContent = data[key] ?? "—";
+        }
+      }
     }
   }
 
   function buildLogItem(entry) {
     const item = document.createElement("li");
     item.className = "sdk-log__item";
+    if (entry.level === "ok" || entry.level === "warn" || entry.level === "error") {
+      item.classList.add(`sdk-log__item--${entry.level}`);
+    }
 
     const time = document.createElement("span");
     time.className = "sdk-log__time";
     time.textContent = formatLogTime(entry.at);
 
     const tag = document.createElement("span");
-    const tagStyle = entry.level === "error" ? "error" : entry.stage || "front";
+    let tagStyle = entry.stage || "front";
+    if (entry.level === "error") tagStyle = "error";
+    else if (entry.stage === "response" && entry.level === "ok") tagStyle = "ok";
+    else if (entry.stage === "response" && entry.level === "warn") tagStyle = "warn";
     tag.className = `sdk-log__tag sdk-log__tag--${tagStyle}`;
     tag.textContent = `[${entry.tag || TAG_BY_STAGE[entry.stage] || "SDK"}]`;
 
@@ -130,7 +248,10 @@ function createMonitor() {
 
     const detail = document.createElement("span");
     detail.className = "sdk-log__detail";
-    detail.textContent = entry.detail ? `· ${entry.detail}` : "";
+    if (entry.detail) {
+      detail.appendChild(document.createTextNode("· "));
+      appendHighlightedText(detail, entry.detail);
+    }
 
     item.append(time, tag, label, detail);
 
@@ -144,6 +265,7 @@ function createMonitor() {
   }
 
   function renderLogs() {
+    if (logCount) logCount.textContent = String(logs.length);
     if (!logList) return;
     if (emptyHint) emptyHint.hidden = logs.length > 0;
     logList.replaceChildren(...logs.map(buildLogItem));
@@ -162,16 +284,53 @@ function createMonitor() {
     renderOpenState();
   }
 
-  function setStage(stage, state, text) {
-    stages[stage] = { state, text: text ?? STAGE_DEFAULTS[stage] ?? "" };
+  function setStage(stage, state, text, meta) {
+    const defaults = STAGE_DEFAULTS[stage] || { text: "", meta: "" };
+    const prev = stages[stage] || {};
+    stages[stage] = {
+      state,
+      text: text ?? defaults.text ?? "",
+      meta: meta ?? prev.meta ?? defaults.meta ?? "",
+    };
     writeSessionJson(MONITOR_STAGES_KEY, stages);
     renderStages();
   }
 
+  function setConnector(connectorId, state, text) {
+    if (!flow.connectors) flow.connectors = structuredCloneFallback(CONNECTOR_DEFAULTS);
+    const defaults = CONNECTOR_DEFAULTS[connectorId] || { state: "idle", text: "" };
+    const prev = flow.connectors[connectorId] || defaults;
+    flow.connectors[connectorId] = {
+      state: state ?? prev.state,
+      text: text ?? prev.text,
+    };
+    writeSessionJson(MONITOR_FLOW_KEY, flow);
+    renderFlow();
+  }
+
+  function setFlowCard(cardName, patch) {
+    if (!flow.cards) flow.cards = structuredCloneFallback(FLOW_CARDS_DEFAULT);
+    flow.cards[cardName] = {
+      ...(FLOW_CARDS_DEFAULT[cardName] || {}),
+      ...(flow.cards[cardName] || {}),
+      ...patch,
+    };
+    writeSessionJson(MONITOR_FLOW_KEY, flow);
+    renderFlow();
+  }
+
+  function setEnvironmentBadge(mode) {
+    if (!envBadge || !mode) return;
+    envBadge.textContent = mode === "simulator" ? "Simulador local" : "Sandbox real";
+  }
+
   function resetStages() {
     stages = {};
+    flow = defaultFlowState();
     writeSessionJson(MONITOR_STAGES_KEY, stages);
+    writeSessionJson(MONITOR_FLOW_KEY, flow);
     renderStages();
+    renderFlow();
   }
 
   function log(entry) {
@@ -204,23 +363,129 @@ function createMonitor() {
         detail: step.detail,
         durationMs: step.durationMs,
       });
+
       const stageState = step.level === "info" ? "ok" : step.level;
-      const shortStatus =
-        step.stage === "sandbox" || step.stage === "response"
-          ? step.detail
-          : step.label;
-      setStage(step.stage, stageState, shortStatus);
+
+      if (step.stage === "backend") {
+        const isQuery = (step.label || "").includes("getPaymentStatus");
+        setStage("backend", stageState, step.label, step.detail);
+        setConnector(
+          "browser-backend",
+          "ok",
+          isQuery ? "GET /api/orders/:id" : "POST /api/orders (solo token)",
+        );
+        setFlowCard("sent", {
+          state: "active",
+          security: step.detail || "Datos validados por el comercio",
+          operation: step.label || "KitPagos",
+        });
+        continue;
+      }
+
+      if (step.stage === "sandbox") {
+        const msText = typeof step.durationMs === "number" ? `${Math.round(step.durationMs)} ms` : "";
+        if ((step.label || "").includes("/v1/sim/") || (step.label || "").includes("localhost:3000")) {
+          setEnvironmentBadge("simulator");
+        } else {
+          setEnvironmentBadge("sandbox");
+        }
+        const nativeMatch = (step.detail || "").match(/nativo\s+([A-Za-z0-9_.:-]+)/i);
+        const nativeVal = nativeMatch ? nativeMatch[1] : "—";
+        const httpPart = (step.detail || "").split("·")[0].trim();
+        setStage(
+          "sandbox",
+          stageState,
+          `${httpPart}${nativeVal !== "—" ? ` · ${nativeVal}` : ""}`,
+          [step.label, msText].filter(Boolean).join(" · "),
+        );
+        setConnector("backend-sandbox", stageState, step.label || "HTTP a pasarela");
+        setConnector("sandbox-response", "active", "Traduciendo contrato…");
+        setFlowCard("sent", { state: stageState, endpoint: step.label || "Petición externa" });
+        setFlowCard("received", {
+          state: stageState,
+          http: [httpPart, msText].filter(Boolean).join(" · "),
+          native: nativeVal,
+          raw: `${step.label} → ${step.detail}`,
+        });
+        continue;
+      }
+
+      if (step.stage === "response") {
+        const combined = `${step.label || ""} ${step.detail || ""}`;
+        const isRedirect = combined.includes("REDIRECT_REQUIRED");
+        const statusMatch = combined.match(/\b(APPROVED|DECLINED|PENDING|ERROR)\b/);
+        const canonicalStatus = statusMatch
+          ? statusMatch[1]
+          : isRedirect
+            ? "PENDING"
+            : step.level === "error"
+              ? "ERROR"
+              : step.level === "warn"
+                ? "PENDING"
+                : "APPROVED";
+        const outcomeState =
+          canonicalStatus === "APPROVED" ? "ok" : canonicalStatus === "PENDING" ? "warn" : "error";
+        const nativeMatch = (step.detail || "").match(/nativo\s+([^\s·)]+)/i);
+        const nativeStatus = nativeMatch
+          ? nativeMatch[1]
+          : isRedirect
+            ? "redirect"
+            : canonicalStatus === "ERROR"
+              ? "fallo técnico"
+              : canonicalStatus;
+        const txMatch = (step.detail || "").match(/\btx\s+([^\s·]+)/i);
+        const nodeText = isRedirect
+          ? "PENDING · Redirección"
+          : `${canonicalStatus}${txMatch ? ` · ${txMatch[1]}` : ""}`;
+        const nodeMeta = isRedirect
+          ? "REDIRECT_REQUIRED"
+          : `Nativo: ${nativeStatus} ➔ ${canonicalStatus}`;
+
+        setStage("response", outcomeState, nodeText, nodeMeta);
+        setConnector("sandbox-response", outcomeState, `${nativeStatus} ➔ ${canonicalStatus}`);
+        if (!flow.cards?.received?.native || flow.cards.received.native === "—") {
+          setFlowCard("received", {
+            state: outcomeState,
+            native: nativeStatus,
+            raw: step.detail || step.label || "Respuesta del adaptador",
+          });
+        }
+        let nextAction = "Flujo completado por el SDK.";
+        if (isRedirect) {
+          nextAction = "El SDK devolvió REDIRECT_REQUIRED; la tienda redirige sin acoplarse a la pasarela.";
+        } else if (canonicalStatus === "APPROVED") {
+          nextAction = "Pago confirmado en estado canónico APPROVED (verde).";
+        } else if (canonicalStatus === "PENDING") {
+          nextAction = "Pago en proceso (PENDING); la tienda consultará getPaymentStatus() hasta confirmar.";
+        } else if (canonicalStatus === "DECLINED") {
+          nextAction = "Rechazo normalizado con categoría y código; el carrito sigue intacto para reintentar.";
+        } else {
+          nextAction = "Fallo técnico encapsulado en KitPagosError (HTTP 502) sin exponer secretos.";
+        }
+        setFlowCard("action", {
+          state: outcomeState,
+          translation: isRedirect
+            ? "REDIRECT_REQUIRED (acción fuera de la tienda)"
+            : `Nativo «${nativeStatus}» ➔ SDK «${canonicalStatus}»`,
+          outcomeStatus: canonicalStatus,
+          outcomeLabel: canonicalStatus,
+          next: nextAction,
+        });
+      }
     }
     if (!sawSandbox && (!stages.sandbox || stages.sandbox.state === "active")) {
-      setStage("sandbox", "idle", "Sin llamada externa");
+      setStage("sandbox", "idle", "Sin llamada externa", "Simulado / local");
+      setConnector("backend-sandbox", "idle", "Sin llamada externa");
     }
   }
 
   function clear() {
     logs = [];
     stages = {};
+    flow = defaultFlowState();
     writeSessionJson(MONITOR_LOGS_KEY, logs);
     writeSessionJson(MONITOR_STAGES_KEY, stages);
+    writeSessionJson(MONITOR_FLOW_KEY, flow);
     if (pendingContinue) {
       const resolve = pendingContinue;
       pendingContinue = undefined;
@@ -228,6 +493,7 @@ function createMonitor() {
       resolve();
     }
     renderStages();
+    renderFlow();
     renderLogs();
   }
 
@@ -265,11 +531,15 @@ function createMonitor() {
 
   renderOpenState();
   renderStages();
+  renderFlow();
   renderLogs();
 
   return {
     open,
     setStage,
+    setConnector,
+    setFlowCard,
+    setEnvironmentBadge,
     resetStages,
     log,
     appendBackendTrace,
@@ -470,6 +740,7 @@ function setUpStore(form) {
   const gatewaySelect = document.getElementById("gateway");
   // Los bancos de PSE son de cada pasarela: se piden una vez por pasarela.
   const banksByGateway = new Map();
+  const configsByGateway = new Map();
   const DEFAULT_TEST_CARD = {
     number: "4242 4242 4242 4242",
     expMonth: "12",
@@ -525,11 +796,29 @@ function setUpStore(form) {
     }
   }
 
+  async function syncGatewayConfig(gatewayId) {
+    if (!gatewayId) return undefined;
+    try {
+      if (!configsByGateway.has(gatewayId)) {
+        const cfg = await readJson(await fetch(`/api/payments/config?gateway=${encodeURIComponent(gatewayId)}`));
+        configsByGateway.set(gatewayId, cfg);
+      }
+      const config = configsByGateway.get(gatewayId);
+      if (gatewaySelect.value === gatewayId && config && config.environment) {
+        monitor.setEnvironmentBadge(config.environment);
+      }
+      return config;
+    } catch {
+      return undefined;
+    }
+  }
+
   /** Lo que se ve depende del medio y de la pasarela: hay pasarelas que reciben la tarjeta en su página. */
   function showMethod() {
     show("");
     const isPse = selectedMethod() === "PSE";
     const gateway = selectedGateway();
+    syncGatewayConfig(gateway.id);
     const hosted = gateway.cardCapture === "HOSTED_PAGE";
     cardFields.hidden = isPse || hosted;
     hostedCard.hidden = isPse || !hosted;
@@ -564,7 +853,7 @@ function setUpStore(form) {
       return { type: "CARD", installments };
     }
     traceLine("tarjeta: el módulo de pagos la tokeniza en el navegador; al servidor de la tienda solo llega el token");
-    const config = await readJson(await fetch(`/api/payments/config?gateway=${encodeURIComponent(gateway.id)}`));
+    const config = await syncGatewayConfig(gateway.id) ?? await readJson(await fetch(`/api/payments/config?gateway=${encodeURIComponent(gateway.id)}`));
     const { tokenizeCard } = await import("/payments/client.js");
     const cardToken = await tokenizeCard(
       {
@@ -599,14 +888,24 @@ function setUpStore(form) {
       const total = cartTotal();
       monitor.open();
       monitor.resetStages();
-      monitor.setStage("front", "active", "Preparando…");
+      monitor.setStage("front", "active", "Preparando…", "Validando datos");
       monitor.log({
         stage: "front",
         tag: "FRONT",
         label: `Iniciando pago con ${gateway.name}`,
         detail: `${bottles} ${bottles === 1 ? "botella" : "botellas"} · ${pesos.format(total)} · ${selected === "PSE" ? "PSE" : "Tarjeta"}`,
       });
-      monitor.setStage("front", "ok", `${pesos.format(total)} · ${gateway.name}`);
+      monitor.setStage(
+        "front",
+        "ok",
+        `${pesos.format(total)} · ${gateway.name}`,
+        `${bottles} ${bottles === 1 ? "botella" : "botellas"} · ${selected === "PSE" ? "PSE" : "Tarjeta"}`,
+      );
+      monitor.setConnector(
+        "front-browser",
+        "active",
+        selected === "PSE" ? "PSE (sin tarjeta)" : gateway.cardCapture === "HOSTED_PAGE" ? "Captura externa" : "Tarjeta en navegador",
+      );
 
       traceLine(`pagar ${bottles} ${bottles === 1 ? "botella" : "botellas"} con ${selected === "PSE" ? "PSE" : "tarjeta"} por ${gateway.name}`);
 
@@ -614,7 +913,15 @@ function setUpStore(form) {
       if (selected === "PSE") {
         activeStage = "browser";
         method = pseMethod();
-        monitor.setStage("browser", "ok", "PSE · sin tarjeta");
+        monitor.setStage("browser", "ok", "PSE · sin tarjeta", `Banco ${method.bankCode}`);
+        monitor.setConnector("front-browser", "ok", `Banco ${method.bankCode}`);
+        monitor.setConnector("browser-backend", "active", "POST /api/orders");
+        monitor.setFlowCard("sent", {
+          state: "active",
+          security: `PSE débito bancario · banco ${method.bankCode}`,
+          operation: `KitPagos.createPayment() · ${gateway.name}`,
+          endpoint: "Preparando sesión PSE…",
+        });
         monitor.log({
           stage: "browser",
           tag: "FRONT",
@@ -624,7 +931,15 @@ function setUpStore(form) {
       } else if (gateway.cardCapture === "HOSTED_PAGE") {
         activeStage = "browser";
         method = await cardMethod(gateway);
-        monitor.setStage("browser", "ok", "Página alojada");
+        monitor.setStage("browser", "ok", "Página alojada", "Tarjeta fuera de tienda");
+        monitor.setConnector("front-browser", "ok", "Captura externa");
+        monitor.setConnector("browser-backend", "active", "POST /api/orders");
+        monitor.setFlowCard("sent", {
+          state: "active",
+          security: "Página alojada · la tarjeta nunca toca la tienda",
+          operation: `KitPagos.createPayment() · ${gateway.name}`,
+          endpoint: "Preparando sesión hosted…",
+        });
         monitor.log({
           stage: "browser",
           tag: "SDK-BROWSER",
@@ -633,7 +948,7 @@ function setUpStore(form) {
         });
       } else {
         activeStage = "browser";
-        monitor.setStage("browser", "active", "Tokenizando…");
+        monitor.setStage("browser", "active", "Tokenizando…", "Directo navegador → pasarela");
         monitor.log({
           stage: "browser",
           tag: "SDK-BROWSER",
@@ -642,7 +957,15 @@ function setUpStore(form) {
         });
         method = await cardMethod(gateway);
         const tokenHint = maskToken(method.cardToken);
-        monitor.setStage("browser", "ok", `Token ${tokenHint}`);
+        monitor.setStage("browser", "ok", `Token ${tokenHint}`, "0 datos de tarjeta al servidor");
+        monitor.setConnector("front-browser", "ok", "Directo a pasarela");
+        monitor.setConnector("browser-backend", "active", `POST /api/orders (${tokenHint})`);
+        monitor.setFlowCard("sent", {
+          state: "active",
+          security: `Token ${tokenHint} · número y CVV no salieron del navegador`,
+          operation: `KitPagos.createPayment() · ${gateway.name}`,
+          endpoint: "Preparando llamada HTTP…",
+        });
         monitor.log({
           stage: "browser",
           level: "ok",
@@ -652,9 +975,23 @@ function setUpStore(form) {
         });
       }
 
+      if (monitor.shouldPause()) {
+        payButton.textContent = "Pausado (Paso 1/2)…";
+        await monitor.waitForContinue(
+          method.type === "PSE"
+            ? "Paso 1/2: Método PSE listo en navegador. Continuar para enviar orden al Backend SDK →"
+            : method.cardToken
+              ? `Paso 1/2: Tarjeta tokenizada (${maskToken(method.cardToken)}). Continuar para enviar solo el token al Backend SDK →`
+              : "Paso 1/2: Pago en página alojada preparado. Continuar para crear sesión en Backend SDK →",
+        );
+        payButton.textContent = "Procesando el pago…";
+      }
+
       activeStage = "backend";
-      monitor.setStage("backend", "active", "POST /api/orders…");
-      monitor.setStage("sandbox", "active", "Esperando…");
+      monitor.setStage("backend", "active", "POST /api/orders…", "Construyendo objetos de dominio");
+      monitor.setStage("sandbox", "active", "Esperando…", "Llamada HTTP externa");
+      monitor.setConnector("backend-sandbox", "active", "Adaptador HTTP + firma");
+      monitor.setConnector("sandbox-response", "active", "Esperando respuesta");
       monitor.log({
         stage: "backend",
         tag: "FRONT→BACK",
@@ -697,11 +1034,18 @@ function setUpStore(form) {
       const destinationLabel = body.redirectUrl
         ? `Redirigiendo a ${new URL(body.redirectUrl).host} para completar el pago…`
         : `Orden ${body.order.id} lista (${body.order.status}). Abrir detalle…`;
+      const orderLevel = body.redirectUrl
+        ? "warn"
+        : body.order.status === "APPROVED"
+          ? "ok"
+          : body.order.status === "PENDING"
+            ? "warn"
+            : "error";
       monitor.log({
         stage: "response",
-        level: body.redirectUrl ? "warn" : "ok",
+        level: orderLevel,
         tag: "TIENDA",
-        label: body.redirectUrl ? "Redirección requerida" : `Orden ${body.order.id} lista`,
+        label: body.redirectUrl ? "Redirección requerida" : `Orden ${body.order.id} lista (${body.order.status})`,
         detail: body.redirectUrl ? new URL(body.redirectUrl).host : `/orders/${body.order.id}`,
       });
       traceLine(body.redirectUrl ? `redirigiendo a otra página para pagar: ${new URL(body.redirectUrl).host}` : `abriendo la orden ${body.order.id}`);
@@ -711,7 +1055,13 @@ function setUpStore(form) {
       }
       window.location.assign(destination);
     } catch (error) {
-      monitor.setStage(activeStage, "error", "Error");
+      monitor.setStage(activeStage, "error", "Error", error.message);
+      monitor.setFlowCard("action", {
+        state: "error",
+        outcomeStatus: "ERROR",
+        outcomeLabel: "ERROR",
+        next: error.message || "Fallo en el flujo de pago",
+      });
       monitor.log({
         stage: activeStage,
         level: "error",
@@ -743,26 +1093,52 @@ async function refreshOrder(orderId) {
   return body.order.status;
 }
 
+function prepareOrderQueryMonitor(orderId, frontMeta) {
+  monitor.open();
+  monitor.setStage("front", "ok", `Orden ${orderId}`, frontMeta);
+  monitor.setStage("browser", "idle", "No aplica", "Consulta servidor → SDK");
+  monitor.setStage("backend", "active", "Consultando…", "getPaymentStatus()");
+  monitor.setStage("sandbox", "active", "Esperando…", "Consulta HTTP");
+  monitor.setConnector("front-browser", "idle", "Sin tarjeta");
+  monitor.setConnector("browser-backend", "active", `GET /api/orders/${orderId}`);
+  monitor.setConnector("backend-sandbox", "active", "Consulta HTTP");
+  monitor.setConnector("sandbox-response", "active", "Esperando estado…");
+}
+
 function setUpOrderPage(button) {
   const shown = document.getElementById("order-result").dataset.status;
+  const shownLevel = shown === "APPROVED" ? "ok" : shown === "PENDING" ? "warn" : "error";
+  const lastNativeCell = document.querySelector(".history tbody tr:last-child td:nth-child(4)");
+  const lastNative = (lastNativeCell && lastNativeCell.textContent.trim()) || shown;
   traceLine(`orden ${button.dataset.orderId}: ${shown}${shown === "PENDING" ? "; la página la consulta sola" : ""}`);
+  monitor.setStage("front", "ok", `Orden ${button.dataset.orderId}`, "Página de resultado");
+  monitor.setStage("response", shownLevel, shown, `Nativo: ${lastNative} ➔ ${shown}`);
+  monitor.setConnector("sandbox-response", shownLevel, `${lastNative} ➔ ${shown}`);
+  monitor.setFlowCard("action", {
+    state: shownLevel,
+    translation: `Nativo «${lastNative}» ➔ SDK «${shown}»`,
+    outcomeStatus: shown,
+    outcomeLabel: shown,
+    next:
+      shown === "APPROVED"
+        ? "Orden confirmada (APPROVED); carrito limpio en la tienda."
+        : shown === "PENDING"
+          ? "Orden en proceso; consultando getPaymentStatus() automáticamente."
+          : "Orden no aprobada; puedes revisar el motivo normalizado y reintentar.",
+  });
   monitor.log({
     stage: "response",
-    level: shown === "APPROVED" ? "ok" : shown === "PENDING" ? "warn" : "error",
+    level: shownLevel,
     tag: "ORDEN",
     label: `Orden ${button.dataset.orderId} cargada`,
-    detail: `Estado actual: ${shown}`,
+    detail: `Estado actual: ${shown} (nativo ${lastNative})`,
   });
   if (shown === "APPROVED") saveCart({});
   renderCount(loadCart());
 
   button.addEventListener("click", async () => {
     show("Consultando…");
-    monitor.open();
-    monitor.setStage("front", "ok", `Orden ${button.dataset.orderId}`);
-    monitor.setStage("browser", "idle", "No aplica");
-    monitor.setStage("backend", "active", "Consultando…");
-    monitor.setStage("sandbox", "active", "Esperando…");
+    prepareOrderQueryMonitor(button.dataset.orderId, "Consulta manual");
     try {
       const nextStatus = await refreshOrder(button.dataset.orderId);
       if (monitor.shouldPause()) {
@@ -802,11 +1178,7 @@ function setUpOrdersList() {
       if (ordersMessage) ordersMessage.textContent = "";
       button.disabled = true;
       button.textContent = "Consultando…";
-      monitor.open();
-      monitor.setStage("front", "ok", `Orden ${orderId}`);
-      monitor.setStage("browser", "idle", "No aplica");
-      monitor.setStage("backend", "active", "Consultando…");
-      monitor.setStage("sandbox", "active", "Esperando…");
+      prepareOrderQueryMonitor(orderId, "Desde mis pedidos");
       try {
         const nextStatus = await refreshOrder(orderId);
         if (monitor.shouldPause()) {

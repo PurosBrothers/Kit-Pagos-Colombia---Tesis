@@ -142,19 +142,112 @@ ${main}
     </div>
   </div>
   <div class="sdk-monitor__body" id="sdk-monitor-body" hidden>
-    <ol class="sdk-pipeline" aria-label="Etapas del pago">
-      <li class="sdk-stage" data-stage="front" data-state="idle"><span class="sdk-stage__num">1</span><strong>Frontend</strong><small class="sdk-stage__status">En espera</small></li>
-      <li class="sdk-stage" data-stage="browser" data-state="idle"><span class="sdk-stage__num">2</span><strong>SDK Navegador</strong><small class="sdk-stage__status">Tokenización</small></li>
-      <li class="sdk-stage" data-stage="backend" data-state="idle"><span class="sdk-stage__num">3</span><strong>Backend SDK</strong><small class="sdk-stage__status">KitPagos</small></li>
-      <li class="sdk-stage" data-stage="sandbox" data-state="idle"><span class="sdk-stage__num">4</span><strong>Pasarela</strong><small class="sdk-stage__status">HTTP externo</small></li>
-      <li class="sdk-stage" data-stage="response" data-state="idle"><span class="sdk-stage__num">5</span><strong>Respuesta</strong><small class="sdk-stage__status">Normalizada</small></li>
+    <ol class="sdk-pipeline sdk-flowchart" aria-label="Diagrama de flujo del pago con el SDK">
+      <li class="sdk-stage" data-stage="front" data-state="idle">
+        <span class="sdk-stage__num">1</span>
+        <div class="sdk-stage__content">
+          <strong>Comprador (UI)</strong>
+          <small class="sdk-stage__status">En espera</small>
+          <small class="sdk-stage__meta">Carrito y método</small>
+        </div>
+      </li>
+      <li class="sdk-connector" data-connector="front-browser" data-state="idle" aria-hidden="true">
+        <span class="sdk-connector__line"></span>
+        <span class="sdk-connector__packet" data-packet="front-browser">Datos en navegador</span>
+        <span class="sdk-connector__arrow">→</span>
+      </li>
+      <li class="sdk-stage" data-stage="browser" data-state="idle">
+        <span class="sdk-stage__num">2</span>
+        <div class="sdk-stage__content">
+          <strong>SDK Navegador</strong>
+          <small class="sdk-stage__status">Tokenización</small>
+          <small class="sdk-stage__meta">KitPagosBrowser</small>
+        </div>
+      </li>
+      <li class="sdk-connector" data-connector="browser-backend" data-state="idle" aria-hidden="true">
+        <span class="sdk-connector__line"></span>
+        <span class="sdk-connector__packet" data-packet="browser-backend">Solo token / método</span>
+        <span class="sdk-connector__arrow">→</span>
+      </li>
+      <li class="sdk-stage" data-stage="backend" data-state="idle">
+        <span class="sdk-stage__num">3</span>
+        <div class="sdk-stage__content">
+          <strong>Backend SDK</strong>
+          <small class="sdk-stage__status">KitPagos</small>
+          <small class="sdk-stage__meta">Dominio canónico</small>
+        </div>
+      </li>
+      <li class="sdk-connector" data-connector="backend-sandbox" data-state="idle" aria-hidden="true">
+        <span class="sdk-connector__line"></span>
+        <span class="sdk-connector__packet" data-packet="backend-sandbox">Envío HTTP firmado</span>
+        <span class="sdk-connector__arrow">→</span>
+      </li>
+      <li class="sdk-stage" data-stage="sandbox" data-state="idle">
+        <span class="sdk-stage__num">4</span>
+        <div class="sdk-stage__content">
+          <strong>Pasarela</strong>
+          <small class="sdk-stage__status">HTTP externo</small>
+          <small class="sdk-stage__meta">Respuesta nativa</small>
+        </div>
+      </li>
+      <li class="sdk-connector" data-connector="sandbox-response" data-state="idle" aria-hidden="true">
+        <span class="sdk-connector__line"></span>
+        <span class="sdk-connector__packet" data-packet="sandbox-response">Normalización SDK</span>
+        <span class="sdk-connector__arrow">→</span>
+      </li>
+      <li class="sdk-stage" data-stage="response" data-state="idle">
+        <span class="sdk-stage__num">5</span>
+        <div class="sdk-stage__content">
+          <strong>Respuesta</strong>
+          <small class="sdk-stage__status">Normalizada</small>
+          <small class="sdk-stage__meta">Nativo ➔ Tienda</small>
+        </div>
+      </li>
     </ol>
+    <div class="sdk-flow-grid" id="monitor-flow-cards" aria-label="Resumen visual del intercambio con la pasarela">
+      <article class="sdk-flow-card" data-flow-card="sent" data-state="idle">
+        <header class="sdk-flow-card__head">
+          <span class="sdk-flow-card__badge">1 · Envío</span>
+          <strong>Qué enviamos a la pasarela</strong>
+        </header>
+        <dl class="sdk-flow-card__rows">
+          <div><dt>Seguridad PCI</dt><dd data-flow-field="security">Esperando inicio de pago…</dd></div>
+          <div><dt>Operación SDK</dt><dd data-flow-field="operation">createPayment() / getPaymentStatus()</dd></div>
+          <div><dt>Petición externa</dt><dd data-flow-field="endpoint">Sin petición saliente aún</dd></div>
+        </dl>
+      </article>
+      <article class="sdk-flow-card" data-flow-card="received" data-state="idle">
+        <header class="sdk-flow-card__head">
+          <span class="sdk-flow-card__badge">2 · Recepción</span>
+          <strong>Qué recibimos de la pasarela</strong>
+        </header>
+        <dl class="sdk-flow-card__rows">
+          <div><dt>HTTP y latencia</dt><dd data-flow-field="http">En espera de respuesta…</dd></div>
+          <div><dt>Estado nativo</dt><dd data-flow-field="native">—</dd></div>
+          <div><dt>Detalle crudo</dt><dd data-flow-field="raw">—</dd></div>
+        </dl>
+      </article>
+      <article class="sdk-flow-card" data-flow-card="action" data-state="idle">
+        <header class="sdk-flow-card__head">
+          <span class="sdk-flow-card__badge">3 · Qué hace el SDK</span>
+          <strong>Traducción y resultado final</strong>
+        </header>
+        <dl class="sdk-flow-card__rows">
+          <div><dt>Traducción</dt><dd data-flow-field="translation">Pendiente de normalizar</dd></div>
+          <div><dt>Estado tienda</dt><dd data-flow-field="outcome"><span class="sdk-status-pill sdk-status-pill--idle">En espera</span></dd></div>
+          <div><dt>Siguiente paso</dt><dd data-flow-field="next">Oprime «Pagar» para iniciar</dd></div>
+        </dl>
+      </article>
+    </div>
     <div class="sdk-monitor__continue-bar" id="monitor-continue-bar" hidden>
       <span id="monitor-continue-text"></span>
       <button type="button" class="sdk-monitor__continue" id="monitor-continue-btn">Continuar →</button>
     </div>
-    <p class="sdk-log__empty" id="monitor-empty">Oprime «Pagar» o «Consultar estado» para ver cada salto del flujo en tiempo real.</p>
-    <ol class="sdk-log" id="monitor-log"></ol>
+    <details class="sdk-log-details">
+      <summary class="sdk-log-details__summary">Bitácora técnica de eventos <span class="sdk-log-details__count" id="monitor-log-count">0</span></summary>
+      <p class="sdk-log__empty" id="monitor-empty">Oprime «Pagar» o «Consultar estado» para ver cada salto del flujo en tiempo real.</p>
+      <ol class="sdk-log" id="monitor-log"></ol>
+    </details>
   </div>
 </section>
 <script type="module" src="/assets/checkout.js"></script>
