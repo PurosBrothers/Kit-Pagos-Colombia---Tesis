@@ -497,6 +497,47 @@ describe("checkout skeleton", () => {
       expect(res.json().error).toBe("defecto del módulo");
     });
 
+    it("should apply simulatorScenario only when the gateway runs against the simulator, including reserved query failure amounts", async () => {
+      const homeRes = await app.inject({ method: "GET", url: "/" });
+      expect(homeRes.body).toContain('id="simulator-scenarios"');
+      expect(homeRes.body).toContain('id="simulatorScenario"');
+
+      // En modo sandbox (por omisión en el doble), el escenario se ignora y mantiene el precio del catálogo.
+      const sandboxRes = await app.inject({
+        method: "POST",
+        url: "/api/orders",
+        payload: { gateway: "token-pay", payer, method: card, items: oneBottle, simulatorScenario: "QUERY_FLAPPING" },
+      });
+      expect(sandboxRes.statusCode).toBe(201);
+      expect(payments.createPayment).toHaveBeenLastCalledWith(
+        expect.objectContaining({ amountInPesos: casillero.priceInPesos }),
+      );
+      expect(sandboxRes.json().trace[0].detail).not.toContain("escenario");
+
+      // En modo simulator, QUERY_FLAPPING usa el monto reservado 10602 y DECLINED registra el escenario en la traza.
+      payments.publicConfig.mockReturnValue({ gateway: "token-pay", publicKey: "pub_fake", environment: "simulator" });
+
+      const flappingRes = await app.inject({
+        method: "POST",
+        url: "/api/orders",
+        payload: { gateway: "token-pay", payer, method: card, items: oneBottle, simulatorScenario: "QUERY_FLAPPING" },
+      });
+      expect(flappingRes.statusCode).toBe(201);
+      expect(payments.createPayment).toHaveBeenLastCalledWith(expect.objectContaining({ amountInPesos: 10602 }));
+      expect(flappingRes.json().trace[0].detail).toContain("escenario QUERY_FLAPPING");
+
+      const declinedScenarioRes = await app.inject({
+        method: "POST",
+        url: "/api/orders",
+        payload: { gateway: "token-pay", payer, method: card, items: oneBottle, simulatorScenario: "DECLINED" },
+      });
+      expect(declinedScenarioRes.statusCode).toBe(201);
+      expect(payments.createPayment).toHaveBeenLastCalledWith(
+        expect.objectContaining({ amountInPesos: casillero.priceInPesos }),
+      );
+      expect(declinedScenarioRes.json().trace[0].detail).toContain("escenario DECLINED");
+    });
+
     const gateway = "token-pay";
     const { address: _address, ...payerWithoutAddress } = payer;
     it.each([

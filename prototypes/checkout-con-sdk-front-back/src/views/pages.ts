@@ -330,6 +330,39 @@ export function storePage(
       </label>
       <p class="hint">En una tienda real la pasarela la define el comercio. Aquí la eliges para probar las cuatro.</p>
 
+      <div id="simulator-scenarios" class="simulator-box" hidden>
+        <div class="simulator-box__head">
+          <span class="simulator-box__badge">Simulador</span>
+          <strong>Escenario a ejecutar</strong>
+        </div>
+        <label class="simulator-box__label">Comportamiento de la pasarela simulada
+          <select id="simulatorScenario" name="simulatorScenario">
+            <optgroup label="Desenlaces de negocio">
+              <option value="APPROVED" selected>Aprobado (flujo normal)</option>
+              <option value="DECLINED">Rechazado por el banco (DECLINED)</option>
+              <option value="PENDING">Pendiente indefinido (nunca acredita)</option>
+              <option value="EXPIRED">Transacción expirada (EXPIRED)</option>
+            </optgroup>
+            <optgroup label="Fallas técnicas al crear el cobro (sin reintento para evitar doble cobro)">
+              <option value="SERVER_ERROR">Error interno de pasarela (HTTP 500)</option>
+              <option value="BAD_GATEWAY">Bad Gateway en pasarela (HTTP 502)</option>
+              <option value="SERVICE_UNAVAILABLE">Servicio no disponible (HTTP 503)</option>
+              <option value="TIMEOUT">Timeout de pasarela (HTTP 504)</option>
+              <option value="RATE_LIMIT">Límite de peticiones (HTTP 429)</option>
+              <option value="NETWORK_ERROR">Corte abrupto de red TCP</option>
+              <option value="MALFORMED_JSON">JSON corrupto / truncado (HTTP 200 inválido)</option>
+              <option value="MALFORMED_BODY">Cuerpo 200 sin campos obligatorios</option>
+              <option value="HTML_ERROR">Página HTML 502 de proxy en vez de JSON</option>
+            </optgroup>
+            <optgroup label="Resiliencia y RetryHandler en consulta (getPaymentStatus)">
+              <option value="QUERY_FLAPPING">Caída intermitente en consulta (2× 503 → 200 OK)</option>
+              <option value="QUERY_SERVER_ERROR">Error 500 persistente en consulta (agota reintentos)</option>
+            </optgroup>
+          </select>
+        </label>
+        <p class="hint simulator-box__hint" id="simulator-scenario-hint">Procesa el pago normalmente y resuelve en APPROVED.</p>
+      </div>
+
       <details class="buyer">
         <summary>
           <span class="buyer__title">Tus datos</span>

@@ -234,4 +234,33 @@ describe("captureBackendCalls", () => {
     const outsideRes = await fetch("https://sandbox.example.co/outside");
     expect(await outsideRes.text()).toBe("outside");
   });
+
+  it("should inject x-simulator-scenario only onto /v1/sim/ calls when requested", async () => {
+    const seen: Array<{ url: string; scenario: string | null }> = [];
+    const mockFetch = jest.fn(async (input: string | URL | Request, init?: RequestInit) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+      const headers = new Headers(init?.headers ?? (input instanceof Request ? input.headers : undefined));
+      seen.push({ url, scenario: headers.get("x-simulator-scenario") });
+      return new Response(JSON.stringify({ status: "DECLINED" }), {
+        status: 201,
+        headers: { "content-type": "application/json" },
+      });
+    });
+    globalThis.fetch = mockFetch as unknown as typeof globalThis.fetch;
+
+    await captureBackendCalls(
+      async () => {
+        await fetch("http://localhost:3000/v1/sim/gateway-a/transactions", { method: "POST" });
+        await fetch(new Request("http://localhost:3000/v1/sim/gateway-b/charges", { method: "POST" }));
+        await fetch("https://sandbox.example.co/v1/payments", { method: "POST" });
+      },
+      { simulatorScenario: "DECLINED" },
+    );
+
+    expect(seen).toEqual([
+      { url: "http://localhost:3000/v1/sim/gateway-a/transactions", scenario: "DECLINED" },
+      { url: "http://localhost:3000/v1/sim/gateway-b/charges", scenario: "DECLINED" },
+      { url: "https://sandbox.example.co/v1/payments", scenario: null },
+    ]);
+  });
 });

@@ -13,7 +13,17 @@ export interface BackendTraceStep {
   durationMs?: number;
 }
 
-const storage = new AsyncLocalStorage<BackendTraceStep[]>();
+export interface CaptureBackendOptions {
+  /** Escenario a inyectar por cabecera `x-simulator-scenario` hacia rutas `/v1/sim/*`. */
+  simulatorScenario?: string;
+}
+
+interface CaptureStore {
+  steps: BackendTraceStep[];
+  simulatorScenario?: string;
+}
+
+const storage = new AsyncLocalStorage<CaptureStore>();
 let activeCaptures = 0;
 let baseFetch: typeof globalThis.fetch | undefined;
 let wrappedFetch: typeof globalThis.fetch | undefined;
@@ -54,23 +64,36 @@ async function nativeStatusOf(response: Response): Promise<string | undefined> {
  */
 export async function captureBackendCalls<T>(
   operation: () => Promise<T>,
+  options?: CaptureBackendOptions,
 ): Promise<{ result?: T; error?: unknown; steps: BackendTraceStep[] }> {
   const steps: BackendTraceStep[] = [];
   if (activeCaptures === 0) {
     const currentFetch = globalThis.fetch;
     baseFetch = currentFetch;
     wrappedFetch = async (input: string | URL | Request, init?: RequestInit): Promise<Response> => {
-      const bucket = storage.getStore();
-      if (!bucket) return currentFetch(input, init);
+      const store = storage.getStore();
+      if (!store) return currentFetch(input, init);
       const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
       const method = (init?.method ?? (input instanceof Request ? input.method : "GET")).toUpperCase();
       const target = describeUrl(url);
+      let nextInput: string | URL | Request = input;
+      let nextInit: RequestInit | undefined = init;
+      if (store.simulatorScenario && /\/v1\/sim\//i.test(url)) {
+        const headers = new Headers(init?.headers ?? (input instanceof Request ? input.headers : undefined));
+        headers.set("x-simulator-scenario", store.simulatorScenario);
+        if (input instanceof Request) {
+          nextInput = new Request(input, { ...init, headers });
+          nextInit = undefined;
+        } else {
+          nextInit = { ...init, headers };
+        }
+      }
       const started = Date.now();
       try {
-        const response = await currentFetch(input, init);
+        const response = await currentFetch(nextInput, nextInit);
         const durationMs = Date.now() - started;
         const nativeStatus = await nativeStatusOf(response);
-        bucket.push(
+        store.steps.push(
           traceStep(
             "sandbox",
             response.ok ? "ok" : "warn",
@@ -82,7 +105,7 @@ export async function captureBackendCalls<T>(
         return response;
       } catch (error) {
         const durationMs = Date.now() - started;
-        bucket.push(
+        store.steps.push(
           traceStep(
             "sandbox",
             "error",
@@ -98,7 +121,7 @@ export async function captureBackendCalls<T>(
   }
   activeCaptures += 1;
   try {
-    const result = await storage.run(steps, operation);
+    const result = await storage.run({ steps, simulatorScenario: options?.simulatorScenario }, operation);
     return { result, steps };
   } catch (error) {
     return { error, steps };

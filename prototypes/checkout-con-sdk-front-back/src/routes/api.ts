@@ -6,11 +6,35 @@ import { describeDecline, Order } from "../orders/OrderStore";
 import { trace } from "../trace";
 import { RouteContext } from "./context";
 
+export const SIMULATOR_SCENARIOS = [
+  "APPROVED",
+  "DECLINED",
+  "PENDING",
+  "EXPIRED",
+  "SERVER_ERROR",
+  "BAD_GATEWAY",
+  "SERVICE_UNAVAILABLE",
+  "TIMEOUT",
+  "RATE_LIMIT",
+  "NETWORK_ERROR",
+  "MALFORMED_JSON",
+  "MALFORMED_BODY",
+  "HTML_ERROR",
+  "QUERY_FLAPPING",
+  "QUERY_SERVER_ERROR",
+] as const;
+
+const QUERY_SCENARIO_AMOUNTS: Readonly<Record<string, number>> = {
+  QUERY_FLAPPING: 10602,
+  QUERY_SERVER_ERROR: 10600,
+};
+
 interface CreateOrderBody {
   gateway: string;
   payer: Payer;
   method: PaymentMethodRequest;
   items: RequestedItem[];
+  simulatorScenario?: string;
 }
 
 const nonEmpty = { type: "string", minLength: 1 } as const;
@@ -23,6 +47,7 @@ function createOrderSchema(gateways: readonly GatewayOption[]) {
       required: ["gateway", "payer", "method", "items"],
       properties: {
         gateway: { enum: gateways.map((gateway) => gateway.id) },
+        simulatorScenario: { enum: [...SIMULATOR_SCENARIOS] },
         items: {
           type: "array",
           minItems: 1,
@@ -147,11 +172,16 @@ export async function apiRoutes(app: FastifyInstance, context: RouteContext): Pr
   });
 
   app.post<{ Body: CreateOrderBody }>("/api/orders", { schema: createOrderSchema(gateways) }, async (request, reply) => {
-    const { gateway: gatewayId, payer, method, items } = request.body;
+    const { gateway: gatewayId, payer, method, items, simulatorScenario } = request.body;
     const gateway = findGateway(gatewayId) as GatewayOption;
     if (method.type === "CARD" && gateway.cardCapture === "BROWSER_TOKEN" && !method.cardToken) {
       return reply.code(400).send({ error: `Petición inválida: ${gateway.name} cobra la tarjeta con un token del navegador` });
     }
+    const isSimulatorGateway = payments.publicConfig(gateway.id).environment === "simulator";
+    const activeScenario =
+      isSimulatorGateway && simulatorScenario && simulatorScenario !== "APPROVED" ? simulatorScenario : undefined;
+    const reservedQueryAmount = activeScenario ? QUERY_SCENARIO_AMOUNTS[activeScenario] : undefined;
+    const headerScenario = activeScenario && !reservedQueryAmount ? activeScenario : undefined;
     const lines = orderLines(items);
     const order = orders.create({
       gateway: gateway.id,
@@ -164,26 +194,29 @@ export async function apiRoutes(app: FastifyInstance, context: RouteContext): Pr
       `  orden ${order.id}: ${orderDescription(lines)} por $${order.amountInPesos.toLocaleString("es-CO")} COP, ` +
         `${methodWords(method)}, con ${gateway.name} → módulo de pagos`,
     );
+    const scenarioNote = activeScenario ? ` · escenario ${activeScenario}` : "";
     const steps: BackendTraceStep[] = [
       traceStep(
         "backend",
         "info",
         `Backend → SDK (${order.id})`,
-        `$${order.amountInPesos.toLocaleString("es-CO")} COP · ${gateway.name} · ${methodSummary(method)}`,
+        `$${order.amountInPesos.toLocaleString("es-CO")} COP · ${gateway.name} · ${methodSummary(method)}${scenarioNote}`,
       ),
     ];
     const started = Date.now();
-    const captured = await captureBackendCalls(() =>
-      payments.createPayment({
-        gateway: gateway.id,
-        orderReference: order.id,
-        amountInPesos: order.amountInPesos,
-        description: orderDescription(lines),
-        payer,
-        method,
-        returnUrl: `${publicBaseUrl}/orders/${order.id}`,
-        payerIp: request.ip,
-      }),
+    const captured = await captureBackendCalls(
+      () =>
+        payments.createPayment({
+          gateway: gateway.id,
+          orderReference: order.id,
+          amountInPesos: reservedQueryAmount ?? order.amountInPesos,
+          description: orderDescription(lines),
+          payer,
+          method,
+          returnUrl: `${publicBaseUrl}/orders/${order.id}`,
+          payerIp: request.ip,
+        }),
+      headerScenario ? { simulatorScenario: headerScenario } : undefined,
     );
     const durationMs = Date.now() - started;
     steps.push(...captured.steps);

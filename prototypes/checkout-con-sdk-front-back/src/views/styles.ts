@@ -136,6 +136,20 @@ code { font-size: 0.85em; }
 }
 .pay:hover { background: var(--wine-dark); }
 .pay:disabled { opacity: 0.6; cursor: progress; }
+.simulator-box {
+  margin: 0.25rem 0 0.5rem; padding: 0.7rem 0.85rem; border-radius: 10px;
+  background: #fdf8ed; border: 1px solid #dec387; display: flex; flex-direction: column; gap: 0.4rem;
+}
+.simulator-box__head { display: flex; align-items: center; gap: 0.45rem; font-size: 0.85rem; }
+.simulator-box__badge {
+  padding: 0.08rem 0.45rem; border-radius: 999px; font-size: 0.7rem; font-weight: 800;
+  background: var(--gold); color: #171215; text-transform: uppercase; letter-spacing: 0.03em;
+}
+.simulator-box__label { font-size: 0.82rem; font-weight: 700; color: var(--ink); display: flex; flex-direction: column; gap: 0.25rem; }
+.simulator-box__label select {
+  width: 100%; padding: 0.45rem 0.55rem; border-radius: 8px; border: 1px solid #cfb16f; background: #fff; font-size: 0.85rem;
+}
+.simulator-box__hint { margin: 0; font-size: 0.78rem; color: #614b19; line-height: 1.35; }
 .form-error { margin: 0; padding: 0.65rem 0.8rem; border-radius: 10px; background: #f8e1dc; color: var(--bad); font-size: 0.9rem; }
 .form-error:empty { display: none; }
 .result { max-width: 38rem; margin: 0 auto; padding: 3rem 1.25rem 4rem; }

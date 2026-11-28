@@ -753,6 +753,30 @@ function setUpStore(form) {
   const hostedCard = document.getElementById("hosted-card");
   const pseFields = document.getElementById("pse-fields");
   const gatewaySelect = document.getElementById("gateway");
+  const simulatorScenariosBox = document.getElementById("simulator-scenarios");
+  const simulatorScenarioSelect = document.getElementById("simulatorScenario");
+  const simulatorScenarioHint = document.getElementById("simulator-scenario-hint");
+  const QUERY_SCENARIO_AMOUNTS = {
+    QUERY_FLAPPING: 10602,
+    QUERY_SERVER_ERROR: 10600,
+  };
+  const SCENARIO_HINTS = {
+    APPROVED: "Procesa el pago normalmente y resuelve en APPROVED.",
+    DECLINED: "Simula rechazo de negocio del emisor: el SDK devuelve DECLINED (HTTP 201 en tienda, sin reintentar).",
+    PENDING: "Deja el cobro permanentemente en PENDING sin acreditarse al consultar.",
+    EXPIRED: "Simula transacción expirada (EXPIRED); el comercio conserva el estado nativo para auditoría.",
+    SERVER_ERROR: "La pasarela responde HTTP 500 al crear el cobro; el SDK lanza KitPagosError sin reintentar para no cobrar doble.",
+    BAD_GATEWAY: "La pasarela responde HTTP 502 al crear el cobro; la tienda registra el fallo técnico.",
+    SERVICE_UNAVAILABLE: "La pasarela responde HTTP 503 al crear el cobro; el SDK encapsula la indisponibilidad.",
+    TIMEOUT: "La pasarela responde HTTP 504 (GATEWAY_TIMEOUT) de inmediato.",
+    RATE_LIMIT: "La pasarela responde HTTP 429 (RATE_LIMIT_EXCEEDED).",
+    NETWORK_ERROR: "El simulador corta el socket TCP abruptamente (CONNECTION_FAILED).",
+    MALFORMED_JSON: "La pasarela devuelve HTTP 200 con JSON truncado; el SDK detecta MALFORMED_RESPONSE.",
+    MALFORMED_BODY: "La pasarela devuelve HTTP 200 sin los campos mínimos; el normalizador rechaza el contrato roto.",
+    HTML_ERROR: "Un proxy devuelve HTML 502 en lugar de JSON; prueba que el SDK no asume JSON en errores.",
+    QUERY_FLAPPING: "Crea el cobro y en la consulta de estado falla 2 veces con 503 antes de responder 200 OK: verás al RetryHandler recuperarse solo.",
+    QUERY_SERVER_ERROR: "Crea el cobro y en la consulta de estado responde siempre 500 hasta agotar los reintentos del SDK (MAX_RETRIES_EXCEEDED).",
+  };
   // Los bancos de PSE son de cada pasarela: se piden una vez por pasarela.
   const banksByGateway = new Map();
   const configsByGateway = new Map();
@@ -811,6 +835,17 @@ function setUpStore(form) {
     }
   }
 
+  function updateScenarioHint() {
+    if (!simulatorScenarioHint || !simulatorScenarioSelect) return;
+    simulatorScenarioHint.textContent = SCENARIO_HINTS[simulatorScenarioSelect.value] || SCENARIO_HINTS.APPROVED;
+  }
+
+  function selectedSimulatorScenario() {
+    if (!simulatorScenariosBox || simulatorScenariosBox.hidden || !simulatorScenarioSelect) return undefined;
+    const raw = simulatorScenarioSelect.value;
+    return raw && raw !== "APPROVED" ? raw : undefined;
+  }
+
   async function syncGatewayConfig(gatewayId) {
     if (!gatewayId) return undefined;
     try {
@@ -819,8 +854,12 @@ function setUpStore(form) {
         configsByGateway.set(gatewayId, cfg);
       }
       const config = configsByGateway.get(gatewayId);
-      if (gatewaySelect.value === gatewayId && config && config.environment) {
-        monitor.setEnvironmentBadge(config.environment);
+      if (gatewaySelect.value === gatewayId && config) {
+        if (config.environment) monitor.setEnvironmentBadge(config.environment);
+        if (simulatorScenariosBox) {
+          simulatorScenariosBox.hidden = config.environment !== "simulator";
+          updateScenarioHint();
+        }
       }
       return config;
     } catch {
@@ -851,6 +890,7 @@ function setUpStore(form) {
 
   form.addEventListener("change", (event) => {
     if (event.target.name === "method" || event.target.name === "gateway") showMethod();
+    if (event.target.name === "simulatorScenario") updateScenarioHint();
   });
 
   form.addEventListener("input", () => {
@@ -869,6 +909,8 @@ function setUpStore(form) {
     }
     traceLine("tarjeta: el módulo de pagos la tokeniza en el navegador; al servidor de la tienda solo llega el token");
     const config = await syncGatewayConfig(gateway.id) ?? await readJson(await fetch(`/api/payments/config?gateway=${encodeURIComponent(gateway.id)}`));
+    const scenario = config?.environment === "simulator" ? selectedSimulatorScenario() : undefined;
+    const tokenAmount = (scenario && QUERY_SCENARIO_AMOUNTS[scenario]) || cartTotal();
     const { tokenizeCard } = await import("/payments/client.js");
     const cardToken = await tokenizeCard(
       {
@@ -881,7 +923,7 @@ function setUpStore(form) {
         docNumber: value("documentNumber"),
       },
       // Hay pasarelas que atan el token al monto del cobro.
-      { ...config, amountInPesos: String(cartTotal()) },
+      { ...config, amountInPesos: String(tokenAmount) },
     );
     return { type: "CARD", cardToken, installments };
   }
@@ -899,6 +941,8 @@ function setUpStore(form) {
     try {
       const selected = selectedMethod();
       const gateway = selectedGateway();
+      const chosenScenario = selectedSimulatorScenario();
+      const scenarioTag = chosenScenario ? ` · escenario ${chosenScenario}` : "";
       const bottles = cartCount(cart);
       const total = cartTotal();
       monitor.open();
@@ -908,13 +952,15 @@ function setUpStore(form) {
         stage: "front",
         tag: "FRONT",
         label: `Iniciando pago con ${gateway.name}`,
-        detail: `${bottles} ${bottles === 1 ? "botella" : "botellas"} · ${pesos.format(total)} · ${selected === "PSE" ? "PSE" : "Tarjeta"}`,
+        detail: `${bottles} ${bottles === 1 ? "botella" : "botellas"} · ${pesos.format(total)} · ${selected === "PSE" ? "PSE" : "Tarjeta"}${scenarioTag}`,
       });
       monitor.setStage(
         "front",
         "ok",
         `${pesos.format(total)} · ${gateway.name}`,
-        `${bottles} ${bottles === 1 ? "botella" : "botellas"} · ${selected === "PSE" ? "PSE" : "Tarjeta"}`,
+        chosenScenario
+          ? `Escenario: ${chosenScenario}`
+          : `${bottles} ${bottles === 1 ? "botella" : "botellas"} · ${selected === "PSE" ? "PSE" : "Tarjeta"}`,
       );
       monitor.setConnector(
         "front-browser",
@@ -1037,7 +1083,13 @@ function setUpStore(form) {
       const response = await fetch("/api/orders", {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ gateway: gateway.id, payer, method, items }),
+        body: JSON.stringify({
+          gateway: gateway.id,
+          payer,
+          method,
+          items,
+          ...(chosenScenario ? { simulatorScenario: chosenScenario } : {}),
+        }),
       });
       const body = await response.json().catch(() => ({}));
       if (Array.isArray(body.trace)) {
