@@ -36,6 +36,15 @@ El núcleo del SDK aplica la arquitectura hexagonal o de puertos y adaptadores (
     \item \textbf{Infraestructura (\texttt{infrastructure/}):} agrupa los cuatro adaptadores HTTP de pasarela, (\texttt{SdkConfigurator}), (\texttt{GatewayFactory}), (\texttt{KitPagos}) y el filtro de enmascaramiento de credenciales.
 \end{itemize}
 
+\cambio{La Figura~\ref{fig:memoria-hexagonal} resume esa separación en tres capas.}
+
+\begin{figure}[H]
+  \centering
+  \includegraphics[width=0.9\textwidth,height=0.55\textheight,keepaspectratio]{"../../architecture/SDK/Arquitectura Hexagonal - SDK.pdf"}
+  \caption{\cambio{Arquitectura hexagonal del SDK y su relación con las pasarelas.}}
+  \label{fig:memoria-hexagonal}
+\end{figure}
+
 Los patrones de diseño presentados en el capítulo III se reflejan así en el código: \texttt{KitPagos} actúa como \textbf{Fachada} única ante el comercio; \texttt{GatewayFactory} opera como \textbf{Fábrica} al instanciar el adaptador que implementa \texttt{PaymentGatewayPort}; y cada normalizador de pasarela aplica el patrón \textbf{Estrategia} para traducir las respuestas nativas al modelo de dominio.
 
 Las Figuras~\ref{fig:memoria-contenedores} y~\ref{fig:memoria-componentes} muestran las vistas de contenedores y de componentes del framework elaboradas bajo el modelo C4 (Brown, s.~f.).
@@ -47,6 +56,7 @@ Las Figuras~\ref{fig:memoria-contenedores} y~\ref{fig:memoria-componentes} muest
   \label{fig:memoria-contenedores}
 \end{figure}
 
+\clearpage
 \begin{figure}[H]
   \centering
   \includegraphics[width=\textwidth,height=0.78\textheight,keepaspectratio]{"../../architecture/SDK/Component Diagram - C4.pdf"}
