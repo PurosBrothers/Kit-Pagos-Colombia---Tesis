@@ -1,7 +1,7 @@
 \setcounter{subsection}{0}
 \section{DISEÑO DE LA SOLUCIÓN}
 
-Este capítulo expone las decisiones arquitectónicas de Kit Pagos Colombia y muestra cómo responden a los requisitos y restricciones del proyecto. El objetivo del diseño es lograr que un comercio integre varias pasarelas de pago sin tener que programar en su propia aplicación el mapeo de montos, el cálculo de firmas ni los flujos de consulta de cada proveedor. El capítulo se organiza en seis apartados: criterios de diseño, arquitectura hexagonal y modelo de dominio, diseño de componentes, patrones de integración, seguridad y manejo de errores, y tecnologías empleadas.
+Este capítulo expone las decisiones arquitectónicas de Kit Pagos Colombia y muestra cómo responden a los requisitos y restricciones del proyecto. El objetivo del diseño es lograr que un comercio integre varias pasarelas de pago sin tener que programar en su propia aplicación el mapeo de montos, el cálculo de \cambio{resúmenes de integridad o códigos HMAC} ni los flujos de consulta de cada proveedor. El capítulo se organiza en seis apartados: criterios de diseño, arquitectura hexagonal y modelo de dominio, diseño de componentes, patrones de integración, seguridad y manejo de errores, y tecnologías empleadas.
 
 \subsection{Criterios y decisiones de diseño}
 
@@ -79,7 +79,7 @@ La Tabla~\ref{tab:componentes-memoria} sintetiza la responsabilidad de cada comp
     \texttt{SdkConfigurator} y \texttt{GatewayFactory} & Validan las opciones de configuración y resuelven el adaptador de la pasarela activa. \\ \hline
     \texttt{PaymentGatewayPort} y adaptadores & Definen el contrato común y traducen las operaciones al protocolo HTTP de Wompi, Mercado Pago, Kushki y Rapyd. \\ \hline
     \texttt{ResponseNormalizer} & Convierte estados nativos, motivos de rechazo y montos a las estructuras canónicas del dominio. \\ \hline
-    \texttt{WebhookVerifier} y \texttt{ErrorHandler} & Verifican firmas criptográficas y transforman fallos en errores tipados sin exponer credenciales. \\ \hline
+    \texttt{WebhookVerifier} y \texttt{ErrorHandler} & Verifican \cambio{los códigos de integridad o HMAC de los webhooks} y transforman fallos en errores tipados sin exponer credenciales. \\ \hline
     \texttt{RetryHandler} & Ejecuta reintentos con espera exponencial exclusivamente sobre consultas idempotentes. \\ \hline
     Módulo de navegador (\texttt{KitPagosBrowser}) & Tokeniza la tarjeta en el navegador frente a las pasarelas que lo soportan, evitando que el número de tarjeta llegue al servidor del comercio. \\ \hline
   \end{tabularx}
@@ -110,7 +110,7 @@ La arquitectura soporta tres patrones de integración para el comercio, resumido
 
 \subsection{Seguridad y tratamiento de errores}
 
-Para cumplir con PCI DSS (PCI Security Standards Council, 2024), el diseño de seguridad evita que el servidor del comercio toque datos sensibles de tarjetas, delegand esto al módulo de navegador o a la página alojada de Rapyd en ese caso especial. Asímismo, el SDK enmascara las credenciales en errores y valida los webhooks como define la sección 3.3 del capítulo IV. En cuanto al manejo de fallos, \texttt{RetryHandler} aplica la política de reintentos idempotentes propuesta en el RF-07, mientras que los fallos técnicos definitivos se traducen a \texttt{KitPagosError}. Finalmente, los montos adoptan una aritmética decimal exacta conforme a la norma ISO 4217.
+Para cumplir con PCI DSS (PCI Security Standards Council, 2024), el diseño de seguridad evita que el servidor del comercio toque datos sensibles de tarjetas, delegando esto al módulo de navegador o a la página alojada de Rapyd en ese caso especial. Asimismo, el SDK enmascara las credenciales en errores y valida \cambio{la integridad y autenticidad de} los webhooks como define la sección 3.3 del capítulo IV. En cuanto al manejo de fallos, \texttt{RetryHandler} aplica la política de reintentos idempotentes propuesta en el RF-07, \cambio{y tanto los adaptadores de servidor como \texttt{KitPagosBrowser} aplican el límite de espera de 30 segundos por omisión (\texttt{timeoutMs}) sobre la conexión HTTP y la lectura completa del cuerpo de respuesta, de modo que cualquier bloqueo de red se corte como \texttt{GATEWAY\_TIMEOUT} y libere su temporizador de inmediato;} los demás fallos técnicos definitivos también se traducen a \texttt{KitPagosError}. Finalmente, los montos adoptan una aritmética decimal exacta conforme a la norma ISO 4217.
 
 \subsection{Tecnologías y herramientas}
 

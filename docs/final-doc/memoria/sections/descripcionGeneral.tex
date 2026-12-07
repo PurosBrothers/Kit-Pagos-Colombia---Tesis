@@ -9,7 +9,7 @@ Según la Cámara Colombiana de Comercio Electrónico, Colombia cerró 2025 con 
 
 En el país operan diversas pasarelas locales y regionales, entre ellas Wompi, Mercado Pago, Kushki y Rapyd. Además de cobros con tarjeta de crédito o débito, ofrecen PSE, el servicio de ACH Colombia con el que el comprador paga debitando directamente su cuenta bancaria (ACH Colombia, s.~f.). Cuando un comercio necesita habilitar más de una pasarela o cambiar de proveedor, debe desarrollar y mantener una integración independiente para cada una.
 
-Aunque cumplen la misma función de negocio, las pasarelas no comparten un estándar técnico: cada proveedor define su propio mecanismo de autenticación, estructura de datos, unidad monetaria, catálogo de estados y algoritmo de firma para las notificaciones asíncronas.
+Aunque cumplen la misma función de negocio, las pasarelas no comparten un estándar técnico: cada proveedor define su propio mecanismo de autenticación, estructura de datos, unidad monetaria, catálogo de estados y \cambio{mecanismo de verificación de integridad para las notificaciones asíncronas}.
 
 \subsubsection{Formulación del problema}
 El plan de gestión del proyecto de software (SPMP, \textit{Software Project Management Plan}) plantea el problema en los siguientes términos:
@@ -35,7 +35,7 @@ La fragmentación del ecosistema afecta especialmente a desarrolladores independ
 
 La interfaz unificada se apoya en la arquitectura hexagonal (Cockburn \& Garrido de Paz, 2024), que aísla el modelo de dominio de los detalles de protocolo mediante puertos y adaptadores. El comercio programa sus flujos de cobro, consulta y conciliación sobre un único contrato, mientras cada adaptador encapsula las reglas particulares de su pasarela. Con ello se mitigan tres riesgos frecuentes que son más detallados en el capítulo III:
 \begin{itemize}
-    \item \textbf{Verificación insegura de webhooks:} el SDK valida la firma criptográfica de cada proveedor y realiza la comparación en tiempo constante para prevenir ataques de temporización.
+    \item \textbf{Verificación insegura de webhooks:} el SDK valida \cambio{el resumen de integridad o el código de autenticación de mensajes} de cada proveedor y realiza la comparación en tiempo constante para prevenir ataques de temporización.
     \item \textbf{Errores de redondeo monetario:} el SDK encapsula los montos con aritmética decimal exacta para evitar imprecisiones propias de JavaScript.
     \item \textbf{Acoplamiento a un proveedor (\textit{vendor lock-in}):} al concentrar las diferencias de protocolo en los adaptadores, incorporar o cambiar una pasarela se reduce a un ajuste de configuración sin reescribir la lógica de negocio del comercio.
 \end{itemize}
